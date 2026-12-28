@@ -41,7 +41,9 @@ export default { name: 'peds', busy: true, shown: true, cost: 0,
     // Probe from above the landing even on spawn or when collision data arrives late.
     const top = 10.34 + (stairs ? 6.6 : .6) + .1;
     if (ground >= top) return ground;
-    const y = physics.meshY(x, z, top, ground);
+    // Approach terraces and treads are level across their width. Sample the
+    // center walk at the same depth to avoid hedge tops and granite caps.
+    const y = physics.meshY(x, stairs ? z : 23.3, top, ground);
     return y > ground && physics.ny > .7 ? y : ground;
   },
   update(dt, app) {
