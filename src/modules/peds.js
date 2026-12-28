@@ -32,6 +32,18 @@ export default { name: 'peds', busy: true, shown: true, cost: 0,
   /** what the body does for what the simulation says */
   still(q) { const c = q.mode === MODE.stand ? q.clip : q.mode === MODE.wait && q.seed > .72 ? 'phone' : 'idle', u = (q.seed * 91.3) % 1; return c === 'idle' ? q.rest || 'idle' : c === 'talk' ? u < .5 ? 'talk' : 'listen' : c === 'photo' ? u < .22 && !q.kid ? 'selfie' : 'photo' : c === 'look' ? u < .40 ? 'look' : u < .58 ? 'point' : q.rest === 'phone' ? 'look' : q.rest || 'look' : c; },
   settle(x, z) { const S = this.S; for (const p of S.P) if (p.on) S.kill(p); S.ax = 1e9; S.onX.clear(); const t = G.uTime.value, c = S.cars; S.populate(x, z, null, true); S.cars = null; for (let i = 0; i < 150; i++) S.step(1 / 20, t - (150 - i) / 20); S.cars = c; S.populate(x, z, null, true); },
+  footY(x, z, hint) {
+    const ground = this.app.groundY(x, z, hint), physics = this.app.physics;
+    // Lincoln's east approach and stairs sit above terrain. Bound the query to the
+    // walks in landmarks/lincoln.mjs so the crowd can't climb the side buttresses.
+    const depth = x + 1295.5, side = abs(z - 23.3), stairs = depth < 36;
+    if (!physics || depth < 17 || depth > 85.42 || side > (stairs ? 10 : depth > 81 ? 15.6 : 20.5)) return ground;
+    // Probe from above the landing even on spawn or when collision data arrives late.
+    const top = 10.34 + (stairs ? 6.6 : .6) + .1;
+    if (ground >= top) return ground;
+    const y = physics.meshY(x, z, top, ground);
+    return y > ground && physics.ny > .7 ? y : ground;
+  },
   update(dt, app) {
     if (!this.S || !this.shown) return; const T0 = performance.now(), S = this.S, C = this.crowd, cam = app.camera, cp = cam.position, T = app.byName.traffic, hr = this.hours(); this.tick++; S.mix = hr; if (this.lastH === undefined || abs(app.sky.hour - this.lastH) > .3) { this.lastH = app.sky.hour; S.mixDirty = true; }
     const y0 = app.terrainY(cp.x, cp.z), high = max(0, cp.y - y0), p = app.player, x = cp.x + sin(this.fy || 0) * 25, z = cp.z + cos(this.fy || 0) * 25; { const e = cam.matrixWorld.elements; this.fy = atan2(-e[8], -e[10]); } S.radius = 150 + min(60, high * .5); S.target = this.cap * min(1.3, app.quality.crowd || 1) * (high > 320 ? 0 : 1); S.density = .105;
@@ -40,7 +52,7 @@ export default { name: 'peds', busy: true, shown: true, cost: 0,
     const boot = app.booting; for (const q of S.P) { if (!q.on) { if (!q.off_) { C.hide(q.i); q.off_ = true; } continue; } if (q.fresh) { q.fresh = false; q.off_ = false; q.jog = q.jog || (!q.follow && q.mode === MODE.walk && q.seed > .955 && this.W.kind[q.e] === 2); if (q.jog) q.sp = 2.7 + q.seed; this.dress(q); q.y = NaN; }
       { const ax = q.x - cp.x, az = q.z - cp.z, a2 = ax * ax + az * az; if (a2 > 23000 || (a2 > 500 && T?.fr && !T.visible(q.x, (q.y === q.y ? q.y : cp.y - 1.6) + .9, q.z))) { if (q.mode !== MODE.sit) { q.phase += (q.dist || 0) / ((STRIDE[q.gait] || STRIDE.walk) * q.k); q.lost = true; } C.hide(q.i); continue; } if (q.lost) { q.lost = false; q.y = NaN; } }
       if (q.mode === MODE.sit) { const s = q.seat, sy = sin(s[3]), cy = cos(s[3]); if (q.y !== q.y || boot) { q.y = s[2]; const gy = app.groundY(s[0], s[1], s[2] + .4); if (abs(gy - s[2]) < .6) q.y = gy; } C.set(q.i, s[0] + cy * s[4] + sy * .02, q.y, s[1] - sy * s[4] + cy * .02, PI - s[3], CLIPS[q.clip], q.seed + q.idle / PERIOD[CLIPS[q.clip]]); continue; }
-      const dx = q.x - cp.x, dz = q.z - cp.z, d2 = dx * dx + dz * dz; q.far = d2 > 3600; if (q.y !== q.y || d2 < 1600 || (this.tick + q.i) % 5 === 0 || boot) { q.gy = app.groundY(q.x, q.z, q.y === q.y ? q.y + .3 : undefined); if (q.y !== q.y || boot || abs(q.gy - q.y) > 2) q.y = q.gy; } q.y += (q.gy - q.y) * min(1, dt * 13);
+      const dx = q.x - cp.x, dz = q.z - cp.z, d2 = dx * dx + dz * dz; q.far = d2 > 3600; if (q.y !== q.y || d2 < 1600 || (this.tick + q.i) % 5 === 0 || boot) { q.gy = this.footY(q.x, q.z, q.y === q.y ? q.y + .3 : undefined); if (q.y !== q.y || boot || abs(q.gy - q.y) > 2) q.y = q.gy; } q.y += (q.gy - q.y) * min(1, dt * 13);
       const run = q.jog && q.v > 2, gt = run ? 'run' : q.gait || 'walk'; q.phase += (q.dist || 0) / (STRIDE[gt] * q.k); const still = 1 - min(1, q.v / .55), ic = this.still(q), I = CLIPS[ic]; if (still > .98) C.set(q.i, q.x, q.y, q.z, PI - q.yaw, I, q.seed + q.idle / PERIOD[I]); else C.set(q.i, q.x, q.y, q.z, PI - q.yaw, CLIPS[gt], q.phase, I, still); }
     // cyclists and scooter riders come from the traffic module
     const R = app.traffic.riders || []; for (let i = 0; i < RID; i++) { const r = R[i], s = this.cap + i; if (!r) { if (this.rid[i] !== -1) { C.hide(s); this.rid[i] = -1; } continue; } if (this.rid[i] !== r.id) { this.rid[i] = r.id; const h = rng(r.id * 7919 + 13); C.look(s, randomLook(h, { place: h() < .3 ? 'jogger' : 'street', season: Math.round(G.uSeason.value) })); } C.set(s, r.x, r.y, r.z, r.yaw, r.bike ? CLIPS.cycle : CLIPS.idle, r.bike ? r.crank : .2 + r.seed); }
